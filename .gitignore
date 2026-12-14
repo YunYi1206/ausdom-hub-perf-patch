@@ -1,0 +1,16 @@
+# 本地临时文件
+*.bak
+*.tmp
+*.log
+Thumbs.db
+desktop.ini
+
+# 别把解包出来的官方代码传上来
+app.asar
+app.asar.bak
+app/
+resources/
+
+# 编辑器
+.vscode/
+.idea/
