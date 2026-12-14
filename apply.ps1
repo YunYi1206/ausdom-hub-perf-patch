@@ -287,17 +287,37 @@ if (-not (Test-Path -LiteralPath $asarSrc)) {
     Stop-WithMessage '找不到可用的 app.asar，安装可能不完整。'
 }
 
-# 3. 清掉旧的 app 目录，保证解出来是干净的
+# 3. 把旧的 app 目录挪开（官方安装在这个目录里放了自己的 sdk / drivers / sound）
+$oldApp = Join-Path $resources 'app.old'
+if (Test-Path -LiteralPath $oldApp) { Remove-Item -LiteralPath $oldApp -Recurse -Force }
 if (Test-Path -LiteralPath $appDir) {
-    Write-Host '清理旧的 app 目录...' -ForegroundColor Cyan
-    Remove-Item -LiteralPath $appDir -Recurse -Force
+    Write-Host '挪开旧的 app 目录...' -ForegroundColor Cyan
+    Rename-Item -LiteralPath $appDir -NewName 'app.old'
 }
 
 # 4. 解包
 Write-Host '解包 app.asar（约 350MB，8~20 秒）...' -ForegroundColor Cyan
 Expand-Asar -AsarPath $asarSrc -OutDir $appDir
 
-# 5. 注入脚本
+# 5. 把官方自带的实体文件补回去（asar 里没有 sdk / drivers / sound）
+if (Test-Path -LiteralPath $oldApp) {
+    $restored = 0
+    foreach ($f in (Get-ChildItem -LiteralPath $oldApp -Recurse -File -ErrorAction SilentlyContinue)) {
+        $rel = $f.FullName.Substring($oldApp.Length).TrimStart('\')
+        if ($rel -eq $script:PatchFile) { continue }
+        $dest = Join-Path $appDir $rel
+        if (-not (Test-Path -LiteralPath $dest)) {
+            $d = Split-Path -Parent $dest
+            if ($d -and -not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+            Copy-Item -LiteralPath $f.FullName -Destination $dest -Force
+            $restored++
+        }
+    }
+    Write-Host ("补回官方自带文件 {0} 个（音效 SDK / 驱动 / 音效样本）" -f $restored) -ForegroundColor Green
+    Remove-Item -LiteralPath $oldApp -Recurse -Force
+}
+
+# 6. 注入脚本
 $indexHtml = Join-Path $appDir 'dist\index.html'
 if (-not (Test-Path -LiteralPath $indexHtml)) {
     Stop-WithMessage '解包结果里没有 dist\index.html，版本可能不匹配。'
@@ -320,7 +340,7 @@ else {
     Write-Host 'index.html 里已有补丁脚本，跳过注入' -ForegroundColor Yellow
 }
 
-# 6. 放补丁本体
+# 7. 放补丁本体
 $srcPatch = Join-Path $PSScriptRoot ('patch\' + $script:PatchFile)
 if (-not (Test-Path -LiteralPath $srcPatch)) {
     Stop-WithMessage ("找不到补丁文件：{0}" -f $srcPatch)
@@ -328,7 +348,7 @@ if (-not (Test-Path -LiteralPath $srcPatch)) {
 Copy-Item -LiteralPath $srcPatch -Destination (Join-Path $appDir ('dist\' + $script:PatchFile)) -Force
 Write-Host '已复制 ausdom-perf-patch.js' -ForegroundColor Green
 
-# 7. 自检
+# 8. 自检
 $count = (Get-ChildItem -LiteralPath $appDir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object).Count
 Write-Host ''
 Write-Host ("完成：resources\app 共 {0} 个文件" -f $count) -ForegroundColor Green

@@ -47,17 +47,20 @@
 脚本做的事：
 
 1. 把 `app.asar` 改名成 `app.asar.bak`（备份，不删）
-2. 用纯 PowerShell 解析 asar 格式，解包到 `resources/app`
+2. 把原来的 `resources/app` 目录挪开——官方在这里放了语音 SDK、驱动包和音效样本，这些文件不在 asar 里，删掉驱动就起不来
+3. 用纯 PowerShell 解析 asar 格式，解包到 `resources/app`
    - asar 就是个头 + JSON 目录表 + 连续的数据块，不需要 Node 或 npm
    - 标了 `unpacked` 的原生模块从 `app.asar.unpacked` 里取回来
-3. 在 `dist/index.html` 的 `</body>` 前插一行 `<script>`，加载 `ausdom-perf-patch.js`
-4. 把补丁脚本放进 `dist/`
+4. 把第 2 步挪开的官方文件原样补回去
+5. 在 `dist/index.html` 的 `</body>` 前插一行 `<script>`，加载 `ausdom-perf-patch.js`
+6. 把补丁脚本放进 `dist/`
 
 补丁脚本里用 `require('node-hid')` 直接跟鼠标通信，官方主进程本来就是 `nodeIntegration: true`，所以渲染进程能直接 require。读写失败时静默退出，不影响驱动其他功能。
 
 ## 注意
 
 - 这是非官方补丁，跟阿斯盾没有关系。
+- 只在 G03 V2 Pro + V1.6.7 上实际跑通过。阿斯盾其他型号（比如 G03、A3 系列）大概率是同一套方案，但没设备验证，地址表不一样就调不动，试之前先备份。
 - 只在 V1.6.7 上验证过。驱动升级后需要重新跑一次 `apply.bat`（升级会把 `app.asar` 装回来）。
 - 无线接收器模式下，驱动有时候识别成 “AUSDOM Nona Receiver”，左侧菜单可能不出现。这是官方的问题，插线就好了。
 - 打补丁前建议先备份一份安装目录，虽然脚本只做改名和新增文件，不动原始 `app.asar`。

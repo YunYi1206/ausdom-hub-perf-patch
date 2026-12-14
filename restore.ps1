@@ -96,8 +96,17 @@ try {
 Start-Sleep -Milliseconds 900
 
 if (Test-Path -LiteralPath $appDir) {
-    Write-Host '删除解包出来的 app 目录...' -ForegroundColor Cyan
+    Write-Host '清理补丁解出来的文件...' -ForegroundColor Cyan
+    $keepNames = @('sdk', 'drivers', 'sound')
+    $tmp = Join-Path $resources 'app.keep'
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+    foreach ($k in $keepNames) {
+        $src = Join-Path $appDir $k
+        if (Test-Path -LiteralPath $src) { Move-Item -LiteralPath $src -Destination (Join-Path $tmp $k) -Force }
+    }
     Remove-Item -LiteralPath $appDir -Recurse -Force
+    Rename-Item -LiteralPath $tmp -NewName 'app'
 }
 
 if (Test-Path -LiteralPath $asarBak) {
