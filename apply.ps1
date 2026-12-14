@@ -226,6 +226,47 @@ function Expand-Asar {
     }
 }
 
+# ---------------------------------------------------------------- 放开单键映射
+
+function Enable-SingleKeyShortcut {
+    param([string]$AppDir)
+
+    $assetsDir = Join-Path $AppDir 'dist\assets'
+    if (-not (Test-Path -LiteralPath $assetsDir)) {
+        Write-Host '没找到 dist\assets，跳过单键限制处理' -ForegroundColor Yellow
+        return
+    }
+
+    # 官方把「组合键至少选一个修饰键」写死在这里，导致没法直接设成单键
+    $needle = 'if(!e.length){X.warning(s("keySettings.special.item2.tip1"));return}'
+    $patched = 'if(!e.length&&!k.value){X.warning(s("keySettings.special.item2.tip1"));return}'
+
+    $hit = 0
+    $skip = 0
+    foreach ($f in (Get-ChildItem -LiteralPath $assetsDir -Filter '*.js' -File)) {
+        $text = [System.IO.File]::ReadAllText($f.FullName)
+        if ($text.Contains($patched)) { $skip++; continue }
+        if ($text.Contains($needle)) {
+            $newText = $text.Replace($needle, $patched)
+            $utf8 = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText($f.FullName, $newText, $utf8)
+            Write-Host ("  已放开单键限制：{0}" -f $f.Name) -ForegroundColor Green
+            $hit++
+        }
+    }
+
+    if ($hit -gt 0) {
+        Write-Host '组合键里不选 Ctrl/Shift/Alt/Win 也能保存成单键' -ForegroundColor Green
+    }
+    elseif ($skip -gt 0) {
+        Write-Host '单键限制已经是放开状态，跳过' -ForegroundColor Yellow
+    }
+    else {
+        Write-Host '没找到「组合键必选修饰键」那段代码，驱动版本可能不同，已跳过' -ForegroundColor Yellow
+        Write-Host '（不影响其它功能，单键限制仍由官方逻辑控制）' -ForegroundColor Gray
+    }
+}
+
 # ---------------------------------------------------------------- 主流程
 
 Write-Host ''
@@ -317,7 +358,11 @@ if (Test-Path -LiteralPath $oldApp) {
     Remove-Item -LiteralPath $oldApp -Recurse -Force
 }
 
-# 6. 注入脚本
+# 6. 放开「组合键必须带修饰键」的限制，让按键可以直接设成单键
+Write-Host '处理单键映射限制...' -ForegroundColor Cyan
+Enable-SingleKeyShortcut -AppDir $appDir
+
+# 7. 注入脚本
 $indexHtml = Join-Path $appDir 'dist\index.html'
 if (-not (Test-Path -LiteralPath $indexHtml)) {
     Stop-WithMessage '解包结果里没有 dist\index.html，版本可能不匹配。'
@@ -340,7 +385,7 @@ else {
     Write-Host 'index.html 里已有补丁脚本，跳过注入' -ForegroundColor Yellow
 }
 
-# 7. 放补丁本体
+# 8. 放补丁本体
 $srcPatch = Join-Path $PSScriptRoot ('patch\' + $script:PatchFile)
 if (-not (Test-Path -LiteralPath $srcPatch)) {
     Stop-WithMessage ("找不到补丁文件：{0}" -f $srcPatch)
@@ -348,7 +393,7 @@ if (-not (Test-Path -LiteralPath $srcPatch)) {
 Copy-Item -LiteralPath $srcPatch -Destination (Join-Path $appDir ('dist\' + $script:PatchFile)) -Force
 Write-Host '已复制 ausdom-perf-patch.js' -ForegroundColor Green
 
-# 8. 自检
+# 9. 自检
 $count = (Get-ChildItem -LiteralPath $appDir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object).Count
 Write-Host ''
 Write-Host ("完成：resources\app 共 {0} 个文件" -f $count) -ForegroundColor Green
