@@ -2,6 +2,14 @@
 
 修复阿斯盾 G03 V2 Pro 驱动「性能设置」页面打不开。
 
+## 下载
+
+**[点这里下载最新版 zip](https://github.com/YunYi1206/ausdom-hub-perf-patch/releases/latest)**
+
+解压后双击 `apply.bat` 安装，`restore.bat` 还原。
+
+> 页面右上角绿色 `Code` 按钮 → `Download ZIP` 也能下，但推荐用上面 Release 里的包，版本固定、不会跟 main 分支混在一起。
+
 ## 问题
 
 阿斯盾 HUB 驱动（V1.6.7）左侧有「性能设置」这一项，但点进去是空白的，一张卡片都没有。原因是这个页面依赖官方那套设备配置读取链路，只要读不到配置就直接整块不渲染，也没有任何报错。
