@@ -267,6 +267,84 @@ function Enable-SingleKeyShortcut {
     }
 }
 
+# ---------------------------------------------------------------- 修复宏绑定槽位
+
+function Fix-MacroSlot {
+    param([string]$AppDir)
+
+    $assetsDir = Join-Path $AppDir 'dist\assets'
+    if (-not (Test-Path -LiteralPath $assetsDir)) {
+        Write-Host '没找到 dist\assets，跳过宏绑定修复' -ForegroundColor Yellow
+        return
+    }
+
+    # 官方把写宏的按键槽位写死成 5 号槽，不管界面里选的是哪个键，宏都往 5 号槽里写
+    # 改成写到当前选中的按键槽位（同文件的 d.value 就是当前选中的键）
+    $needle = 'c([0,5,i.loop_number],{type:6})'
+    $patched = 'c([0,d.value,i.loop_number],{type:6})'
+
+    $hit = 0
+    $skip = 0
+    foreach ($f in (Get-ChildItem -LiteralPath $assetsDir -Filter '*.js' -File)) {
+        $text = [System.IO.File]::ReadAllText($f.FullName)
+        if ($text.Contains($patched)) { $skip++; continue }
+        if ($text.Contains($needle)) {
+            $newText = $text.Replace($needle, $patched)
+            $utf8 = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText($f.FullName, $newText, $utf8)
+            Write-Host ("  已修复宏绑定槽位：{0}" -f $f.Name) -ForegroundColor Green
+            $hit++
+        }
+    }
+
+    if ($hit -gt 0) {
+        Write-Host '宏会写到当前选中的按键，不再固定写到 5 号槽' -ForegroundColor Green
+    }
+    elseif ($skip -gt 0) {
+        Write-Host '宏绑定槽位已经是修复状态，跳过' -ForegroundColor Yellow
+    }
+    else {
+        Write-Host '没找到宏绑定槽位的代码，驱动版本可能不同，已跳过' -ForegroundColor Yellow
+        Write-Host '（不影响其它功能，宏仍由官方逻辑控制）' -ForegroundColor Gray
+    }
+}
+
+# ---------------------------------------------------------------- 放开左键设置
+
+function Unlock-LeftKey {
+    param([string]$AppDir)
+
+    $assetsDir = Join-Path $AppDir 'dist\assets'
+    if (-not (Test-Path -LiteralPath $assetsDir)) {
+        Write-Host '没找到 dist\assets，跳过左键解锁' -ForegroundColor Yellow
+        return
+    }
+
+    # 官方把 Lock_Left_key_Setting 设成 true：点鼠标图上的「左键」只会提示
+    # 「请至少保留一个"左键"功能」，根本选不中，所以左键没法设宏/快捷键
+    # 把 return!!(x&&x.Lock_Left_key_Setting) 的判断改成 return!1（false）即可
+    $rx = [regex]'return!!\((\w+)&&\1\.Lock_Left_key_Setting\)'
+
+    $hit = 0
+    foreach ($f in (Get-ChildItem -LiteralPath $assetsDir -Filter '*.js' -File)) {
+        $text = [System.IO.File]::ReadAllText($f.FullName)
+        if ($rx.IsMatch($text)) {
+            $newText = $rx.Replace($text, 'return!1')
+            $utf8 = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText($f.FullName, $newText, $utf8)
+            Write-Host ("  已放开左键限制：{0}" -f $f.Name) -ForegroundColor Green
+            $hit++
+        }
+    }
+
+    if ($hit -gt 0) {
+        Write-Host '现在可以选中「左键」并给它设宏、快捷键或普通按键功能' -ForegroundColor Green
+    }
+    else {
+        Write-Host '没找到左键锁定判断的代码（可能已改过或版本不同），跳过' -ForegroundColor Yellow
+    }
+}
+
 # ---------------------------------------------------------------- 主流程
 
 Write-Host ''
@@ -362,7 +440,15 @@ if (Test-Path -LiteralPath $oldApp) {
 Write-Host '处理单键映射限制...' -ForegroundColor Cyan
 Enable-SingleKeyShortcut -AppDir $appDir
 
-# 7. 注入脚本
+# 7. 修复宏只能写到 5 号槽的问题，改成写到当前选中的按键
+Write-Host '处理宏绑定槽位...' -ForegroundColor Cyan
+Fix-MacroSlot -AppDir $appDir
+
+# 8. 放开左键，让左键也能被选中设置宏/快捷键
+Write-Host '处理左键锁定...' -ForegroundColor Cyan
+Unlock-LeftKey -AppDir $appDir
+
+# 9. 注入脚本
 $indexHtml = Join-Path $appDir 'dist\index.html'
 if (-not (Test-Path -LiteralPath $indexHtml)) {
     Stop-WithMessage '解包结果里没有 dist\index.html，版本可能不匹配。'
@@ -385,7 +471,7 @@ else {
     Write-Host 'index.html 里已有补丁脚本，跳过注入' -ForegroundColor Yellow
 }
 
-# 8. 放补丁本体
+# 10. 放补丁本体
 $srcPatch = Join-Path $PSScriptRoot ('patch\' + $script:PatchFile)
 if (-not (Test-Path -LiteralPath $srcPatch)) {
     Stop-WithMessage ("找不到补丁文件：{0}" -f $srcPatch)
@@ -393,7 +479,7 @@ if (-not (Test-Path -LiteralPath $srcPatch)) {
 Copy-Item -LiteralPath $srcPatch -Destination (Join-Path $appDir ('dist\' + $script:PatchFile)) -Force
 Write-Host '已复制 ausdom-perf-patch.js' -ForegroundColor Green
 
-# 9. 自检
+# 11. 自检
 $count = (Get-ChildItem -LiteralPath $appDir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object).Count
 Write-Host ''
 Write-Host ("完成：resources\app 共 {0} 个文件" -f $count) -ForegroundColor Green
