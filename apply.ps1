@@ -345,6 +345,85 @@ function Unlock-LeftKey {
     }
 }
 
+# ---------------------------------------------------------------- 软件宏（重构宏功能）
+
+function Enable-SoftwareMacro {
+    param([string]$AppDir)
+
+    $assetsDir = Join-Path $AppDir 'dist\assets'
+    if (-not (Test-Path -LiteralPath $assetsDir)) {
+        Write-Host '没找到 dist\assets，跳过软件宏补丁' -ForegroundColor Yellow
+        return
+    }
+
+    # G03 V2 Pro 固件只播放宏里的键盘按键，鼠标按键类宏内容无效（左键连点之类全无反应）。
+    # 所以把宏搬到电脑端回放：绑宏时固件层只写成组合键 Ctrl+Alt+F5..F10，由 ausdom-sw-macro.js
+    # 轮询该组合键再用 mouse_event/keybd_event 回放宏内容。
+    # 1) 改绑宏函数 re()：优先把当前键写成「组合键」并记下 键位→宏名
+    $needle = 're=async(e,t=!1)=>{const i=B.getMacros[e];c([0,d.value,i.loop_number],{type:6});const y='
+    $patched = 're=async(e,t=!1)=>{const i=B.getMacros[e];const hk=window.__ASM_HOTKEY__&&window.__ASM_HOTKEY__(d.value,i);if(hk){await c([0,0,0],{type:5});await n.Set_MS_ShortcutKey(d.value,hk)}else c([0,d.value,i.loop_number],{type:6});const y='
+    # 2) 键位标签：绑了软件宏的键显示宏名，而不是「组合键」
+    $needle2 = 'if(r===5)return n.deviceInfo.mouseCfg.shortCutKey[a].isMedia?'
+    $patched2 = 'if(r===5){const hk=window.__ASM_MACRO_LABEL__&&window.__ASM_MACRO_LABEL__(a);if(hk)return hk}if(r===5)return n.deviceInfo.mouseCfg.shortCutKey[a].isMedia?'
+
+    $hit = 0
+    $skip = 0
+    foreach ($f in (Get-ChildItem -LiteralPath $assetsDir -Filter '*.js' -File)) {
+        $text = [System.IO.File]::ReadAllText($f.FullName)
+        if ($text.Contains('__ASM_HOTKEY__')) { $skip++; continue }
+        if ($text.Contains($needle)) {
+            $newText = $text.Replace($needle, $patched)
+            if ($newText.Contains($needle2)) { $newText = $newText.Replace($needle2, $patched2) }
+            $utf8 = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText($f.FullName, $newText, $utf8)
+            Write-Host ("  已打软件宏补丁：{0}" -f $f.Name) -ForegroundColor Green
+            $hit++
+        }
+    }
+
+    if ($hit -gt 0) {
+        Write-Host '宏改为电脑端回放：鼠标按键、键盘按键、延迟、循环方式都能用' -ForegroundColor Green
+    }
+    elseif ($skip -gt 0) {
+        Write-Host '软件宏补丁已经打过，跳过' -ForegroundColor Yellow
+    }
+    else {
+        Write-Host '没找到宏绑定函数的代码，驱动版本可能不同，已跳过软件宏补丁' -ForegroundColor Yellow
+        Write-Host '（不影响其它功能，宏仍由官方固件逻辑控制）' -ForegroundColor Gray
+    }
+
+    # 关闭渲染进程后台节流：驱动窗口最小化/被遮挡时 setTimeout 会被降频到 1 秒甚至 1 分钟
+    # 一次，宏轮询和回放必须不受影响，所以在主进程里关掉 backgroundThrottling
+    $electronDir = Join-Path $AppDir 'dist-electron'
+    if (Test-Path -LiteralPath $electronDir) {
+        $mainHit = 0
+        foreach ($f in (Get-ChildItem -LiteralPath $electronDir -Filter 'main-*.js' -File)) {
+            $text = [System.IO.File]::ReadAllText($f.FullName)
+            if ($text.Contains('backgroundThrottling: !1')) { continue }
+            $newText = $text
+            if ($newText.Contains('nodeIntegration: !0,')) {
+                $newText = $newText.Replace('nodeIntegration: !0,', 'nodeIntegration: !0, backgroundThrottling: !1,')
+            }
+            $sw = 'xe.commandLine.appendSwitch("disable-hid-blocklist");'
+            if ($newText.Contains($sw)) {
+                $newText = $newText.Replace($sw, $sw + 'xe.commandLine.appendSwitch("disable-background-timer-throttling");xe.commandLine.appendSwitch("disable-renderer-backgrounding");xe.commandLine.appendSwitch("disable-backgrounding-occluded-windows");')
+            }
+            if ($newText -ne $text) {
+                $utf8 = New-Object System.Text.UTF8Encoding($false)
+                [System.IO.File]::WriteAllText($f.FullName, $newText, $utf8)
+                $mainHit++
+                Write-Host ("  已关闭后台节流：{0}" -f $f.Name) -ForegroundColor Green
+            }
+        }
+        if ($mainHit -gt 0) {
+            Write-Host '驱动窗口最小化时软件宏也能正常连点' -ForegroundColor Green
+        }
+        else {
+            Write-Host '后台节流已是关闭状态，跳过' -ForegroundColor Yellow
+        }
+    }
+}
+
 # ---------------------------------------------------------------- 主流程
 
 Write-Host ''
@@ -448,13 +527,18 @@ Fix-MacroSlot -AppDir $appDir
 Write-Host '处理左键锁定...' -ForegroundColor Cyan
 Unlock-LeftKey -AppDir $appDir
 
-# 9. 注入脚本
+# 9. 软件宏：把宏改成电脑端回放（固件只认键盘按键的宏）
+Write-Host '处理软件宏补丁...' -ForegroundColor Cyan
+Enable-SoftwareMacro -AppDir $appDir
+
+# 10. 注入脚本
 $indexHtml = Join-Path $appDir 'dist\index.html'
 if (-not (Test-Path -LiteralPath $indexHtml)) {
     Stop-WithMessage '解包结果里没有 dist\index.html，版本可能不匹配。'
 }
 
 $html = Get-Content -LiteralPath $indexHtml -Raw -Encoding UTF8
+$htmlChanged = $false
 if ($html -notmatch [regex]::Escape($script:PatchFile)) {
     $tag = '<script>document.write(''<script src="./ausdom-perf-patch.js?t=''+Date.now()+''"><\/script>'');</script>'
     if ($html -match '</body>') {
@@ -463,23 +547,42 @@ if ($html -notmatch [regex]::Escape($script:PatchFile)) {
     else {
         $html = $html + "`r`n" + $tag
     }
-    $utf8 = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllText($indexHtml, $html, $utf8)
+    $htmlChanged = $true
     Write-Host '已向 index.html 注入补丁脚本' -ForegroundColor Green
 }
 else {
     Write-Host 'index.html 里已有补丁脚本，跳过注入' -ForegroundColor Yellow
 }
+if ($html -notmatch 'ausdom-sw-macro\.js') {
+    $tag2 = '<script>document.write(''<script src="./ausdom-sw-macro.js?t=''+Date.now()+''"><\/script>'');</script>'
+    if ($html -match '</body>') {
+        $html = $html.Replace('</body>', ($tag2 + "`r`n  </body>"))
+    }
+    else {
+        $html = $html + "`r`n" + $tag2
+    }
+    $htmlChanged = $true
+    Write-Host '已向 index.html 注入软件宏脚本' -ForegroundColor Green
+}
+if ($htmlChanged) {
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($indexHtml, $html, $utf8)
+}
 
-# 10. 放补丁本体
+# 11. 放补丁本体
 $srcPatch = Join-Path $PSScriptRoot ('patch\' + $script:PatchFile)
 if (-not (Test-Path -LiteralPath $srcPatch)) {
     Stop-WithMessage ("找不到补丁文件：{0}" -f $srcPatch)
 }
 Copy-Item -LiteralPath $srcPatch -Destination (Join-Path $appDir ('dist\' + $script:PatchFile)) -Force
 Write-Host '已复制 ausdom-perf-patch.js' -ForegroundColor Green
+$srcSwMacro = Join-Path $PSScriptRoot ('patch\ausdom-sw-macro.js')
+if (Test-Path -LiteralPath $srcSwMacro) {
+    Copy-Item -LiteralPath $srcSwMacro -Destination (Join-Path $appDir 'dist\ausdom-sw-macro.js') -Force
+    Write-Host '已复制 ausdom-sw-macro.js' -ForegroundColor Green
+}
 
-# 11. 自检
+# 12. 自检
 $count = (Get-ChildItem -LiteralPath $appDir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object).Count
 Write-Host ''
 Write-Host ("完成：resources\app 共 {0} 个文件" -f $count) -ForegroundColor Green
