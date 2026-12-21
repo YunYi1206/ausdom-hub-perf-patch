@@ -118,11 +118,35 @@
     saveBinds(b);
     return ['LCtrl', 'LAlt', SLOTS[i].name];
   };
-  // 键位标签用：绑了软件宏的键显示宏名而不是“组合键”
-  window.__ASM_MACRO_LABEL__ = function (keyIdx) {
+  // 固件里该键位当前的组合键，是否还是我们写进去的哨兵组合键「Ctrl+Alt+F5..F10」
+  // shortCutKey[i].contexts：修饰键 {type:0,value}（1=Ctrl 2=Shift 4=Alt 8=Win），
+  // 主键 {type:1,value}（在驱动的键表里 F5..F10 = 62..67）
+  function isSentinelShortcut(i, sc) {
+    try {
+      if (!sc || sc.isMedia || !sc.contexts || sc.contexts.length !== 3) return false;
+      var mods = [], mainCnt = 0, mainVal = -1;
+      for (var k = 0; k < sc.contexts.length; k++) {
+        var c = sc.contexts[k] || {};
+        if (c.type === 0) mods.push(Number(c.value));
+        else if (c.type === 1) { mainCnt++; mainVal = Number(c.value); }
+      }
+      mods.sort(function (x, y) { return x - y; });
+      return mods.length === 2 && mods[0] === 1 && mods[1] === 4 && mainCnt === 1 && mainVal === 62 + i;
+    } catch (e) { return false; }
+  }
+  // 键位标签用：只有该键当前确实还是软件宏的哨兵组合键时才显示宏名；
+  // 用户把它改成了别的组合键（比如 Ctrl+Shift+Alt+Win+V），旧绑定自动作废，标签回到官方的「组合键」
+  window.__ASM_MACRO_LABEL__ = function (keyIdx, sc) {
+    var i = Number(keyIdx);
     var b = loadBinds();
-    var n = b[Number(keyIdx)];
-    return n || null;
+    var n = b[i];
+    if (!n) return null;
+    if (sc !== undefined && !isSentinelShortcut(i, sc)) {
+      delete b[i];
+      saveBinds(b);
+      return null;
+    }
+    return n;
   };
 
   // ---------- 回放 ----------

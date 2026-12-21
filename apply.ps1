@@ -363,14 +363,29 @@ function Enable-SoftwareMacro {
     $needle = 're=async(e,t=!1)=>{const i=B.getMacros[e];c([0,d.value,i.loop_number],{type:6});const y='
     $patched = 're=async(e,t=!1)=>{const i=B.getMacros[e];const hk=window.__ASM_HOTKEY__&&window.__ASM_HOTKEY__(d.value,i);if(hk){await c([0,0,0],{type:5});await n.Set_MS_ShortcutKey(d.value,hk)}else c([0,d.value,i.loop_number],{type:6});const y='
     # 2) 键位标签：绑了软件宏的键显示宏名，而不是「组合键」
+    #    把当前键的组合键数据一起传进去，只有确实是 Ctrl+Alt+F5..F10 哨兵组合键时才显示宏名，
+    #    用户改成别的组合键后不再误显示宏名
     $needle2 = 'if(r===5)return n.deviceInfo.mouseCfg.shortCutKey[a].isMedia?'
-    $patched2 = 'if(r===5){const hk=window.__ASM_MACRO_LABEL__&&window.__ASM_MACRO_LABEL__(a);if(hk)return hk}if(r===5)return n.deviceInfo.mouseCfg.shortCutKey[a].isMedia?'
+    $patched2 = 'if(r===5){const hk=window.__ASM_MACRO_LABEL__&&window.__ASM_MACRO_LABEL__(a,n.deviceInfo.mouseCfg.shortCutKey[a]);if(hk)return hk}if(r===5)return n.deviceInfo.mouseCfg.shortCutKey[a].isMedia?'
+    # 旧版补丁（只传了键位）升级到新版
+    $oldLabel = 'const hk=window.__ASM_MACRO_LABEL__&&window.__ASM_MACRO_LABEL__(a);if(hk)return hk'
+    $newLabel = 'const hk=window.__ASM_MACRO_LABEL__&&window.__ASM_MACRO_LABEL__(a,n.deviceInfo.mouseCfg.shortCutKey[a]);if(hk)return hk'
 
     $hit = 0
     $skip = 0
     foreach ($f in (Get-ChildItem -LiteralPath $assetsDir -Filter '*.js' -File)) {
         $text = [System.IO.File]::ReadAllText($f.FullName)
-        if ($text.Contains('__ASM_HOTKEY__')) { $skip++; continue }
+        if ($text.Contains('__ASM_HOTKEY__')) {
+            if ($text.Contains($oldLabel)) {
+                $newText = $text.Replace($oldLabel, $newLabel)
+                $utf8 = New-Object System.Text.UTF8Encoding($false)
+                [System.IO.File]::WriteAllText($f.FullName, $newText, $utf8)
+                Write-Host ("  已更新键位标签回显：{0}" -f $f.Name) -ForegroundColor Green
+                $hit++
+            }
+            else { $skip++ }
+            continue
+        }
         if ($text.Contains($needle)) {
             $newText = $text.Replace($needle, $patched)
             if ($newText.Contains($needle2)) { $newText = $newText.Replace($needle2, $patched2) }
