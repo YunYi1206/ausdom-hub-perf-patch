@@ -363,38 +363,59 @@ function Enable-SoftwareMacro {
     $needle = 're=async(e,t=!1)=>{const i=B.getMacros[e];c([0,d.value,i.loop_number],{type:6});const y='
     $patched = 're=async(e,t=!1)=>{const i=B.getMacros[e];const hk=window.__ASM_HOTKEY__&&window.__ASM_HOTKEY__(d.value,i);if(hk){await c([0,0,0],{type:5});await n.Set_MS_ShortcutKey(d.value,hk)}else c([0,d.value,i.loop_number],{type:6});const y='
     # 2) 键位标签：绑了软件宏的键显示宏名，而不是「组合键」
-    #    把当前键的组合键数据一起传进去，只有确实是 Ctrl+Alt+F5..F10 哨兵组合键时才显示宏名，
-    #    用户改成别的组合键后不再误显示宏名
+    #    把当前键的组合键数据、固件里该键的宏对象一起传进去：
+    #    只有确实是 Ctrl+Alt+F5..F10 哨兵组合键时才显示宏名，用户改成别的组合键后不再误显示宏名；
+    #    本地绑定记录丢了还能用固件里的宏名补回来
     $needle2 = 'if(r===5)return n.deviceInfo.mouseCfg.shortCutKey[a].isMedia?'
-    $patched2 = 'if(r===5){const hk=window.__ASM_MACRO_LABEL__&&window.__ASM_MACRO_LABEL__(a,n.deviceInfo.mouseCfg.shortCutKey[a]);if(hk)return hk}if(r===5)return n.deviceInfo.mouseCfg.shortCutKey[a].isMedia?'
-    # 旧版补丁（只传了键位）升级到新版
+    $patched2 = 'if(r===5){const hk=window.__ASM_MACRO_LABEL__&&window.__ASM_MACRO_LABEL__(a,n.deviceInfo.mouseCfg.shortCutKey[a],n.deviceInfo.mouseCfg.macros[a]);if(hk)return hk}if(r===5)return n.deviceInfo.mouseCfg.shortCutKey[a].isMedia?'
+    # 旧版补丁升级到新版（v1 只传了键位，v2 传了键位+组合键）
     $oldLabel = 'const hk=window.__ASM_MACRO_LABEL__&&window.__ASM_MACRO_LABEL__(a);if(hk)return hk'
-    $newLabel = 'const hk=window.__ASM_MACRO_LABEL__&&window.__ASM_MACRO_LABEL__(a,n.deviceInfo.mouseCfg.shortCutKey[a]);if(hk)return hk'
+    $oldLabel2 = 'const hk=window.__ASM_MACRO_LABEL__&&window.__ASM_MACRO_LABEL__(a,n.deviceInfo.mouseCfg.shortCutKey[a]);if(hk)return hk'
+    $newLabel = 'const hk=window.__ASM_MACRO_LABEL__&&window.__ASM_MACRO_LABEL__(a,n.deviceInfo.mouseCfg.shortCutKey[a],n.deviceInfo.mouseCfg.macros[a]);if(hk)return hk'
+
+    # 3) 连接设备时的整表读取：官方只在键类型是「宏」时才读该键位存的宏名，
+    #    软件宏键的类型是「组合键」，重启驱动后宏名就读不到了。让「组合键」也读一下：
+    #    这样重启后侧键标签还能显示宏名，本地绑定记录丢了也能用固件里的宏名补回来
+    $needle3 = 'if(o[0]==ho.Macro){await x4(e);const s=Pf(e);i.name=s.name,i.contexts=s.contexts}'
+    $patched3 = 'if(o[0]==ho.Macro||o[0]==ho.ShortcutKey){await x4(e);const s=Pf(e);if(s){i.name=s.name,i.contexts=s.contexts}}'
 
     $hit = 0
     $skip = 0
+    $nameReadHit = 0
     foreach ($f in (Get-ChildItem -LiteralPath $assetsDir -Filter '*.js' -File)) {
         $text = [System.IO.File]::ReadAllText($f.FullName)
+        $newText = $text
+
+        # 3) 组合键键位也读固件里的宏名（独立于下面两处，在另一个 js 文件里）
+        if ($newText.Contains($needle3)) {
+            $newText = $newText.Replace($needle3, $patched3)
+            $nameReadHit++
+        }
+
         if ($text.Contains('__ASM_HOTKEY__')) {
-            if ($text.Contains($oldLabel)) {
-                $newText = $text.Replace($oldLabel, $newLabel)
+            if ($newText.Contains($oldLabel)) { $newText = $newText.Replace($oldLabel, $newLabel) }
+            elseif ($newText.Contains($oldLabel2)) { $newText = $newText.Replace($oldLabel2, $newLabel) }
+            elseif ($newText.Contains($newLabel)) { $skip++ }
+            if ($newText -ne $text) {
                 $utf8 = New-Object System.Text.UTF8Encoding($false)
                 [System.IO.File]::WriteAllText($f.FullName, $newText, $utf8)
                 Write-Host ("  已更新键位标签回显：{0}" -f $f.Name) -ForegroundColor Green
                 $hit++
             }
-            else { $skip++ }
             continue
         }
-        if ($text.Contains($needle)) {
-            $newText = $text.Replace($needle, $patched)
+        if ($newText.Contains($needle)) {
+            $newText = $newText.Replace($needle, $patched)
             if ($newText.Contains($needle2)) { $newText = $newText.Replace($needle2, $patched2) }
+            $hit++
+        }
+        if ($newText -ne $text) {
             $utf8 = New-Object System.Text.UTF8Encoding($false)
             [System.IO.File]::WriteAllText($f.FullName, $newText, $utf8)
             Write-Host ("  已打软件宏补丁：{0}" -f $f.Name) -ForegroundColor Green
-            $hit++
         }
     }
+    if ($nameReadHit -gt 0) { Write-Host '重启驱动后侧键标签也能显示宏名（组合键键位也读取固件里的宏名）' -ForegroundColor Green }
 
     if ($hit -gt 0) {
         Write-Host '宏改为电脑端回放：鼠标按键、键盘按键、延迟、循环方式都能用' -ForegroundColor Green

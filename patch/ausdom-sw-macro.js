@@ -135,18 +135,22 @@
     } catch (e) { return false; }
   }
   // 键位标签用：只有该键当前确实还是软件宏的哨兵组合键时才显示宏名；
-  // 用户把它改成了别的组合键（比如 Ctrl+Shift+Alt+Win+V），旧绑定自动作废，标签回到官方的「组合键」
-  window.__ASM_MACRO_LABEL__ = function (keyIdx, sc) {
+  // 用户把它改成了别的组合键（比如 Ctrl+Shift+Alt+Win+V），就不显示宏名，标签回到官方的「组合键」。
+  // 注意：这里只读不改！绑宏时是「先写键功能、再写组合键」两次异步写入，中间会渲染一次，
+  // 那一刻键功能已经是组合键、组合键数据还是旧的，如果在这里删绑定就会把刚写进去的宏绑定误删。
+  // 第三个参数 fwMacro 是固件里该键位存的宏对象（macros[keyIdx]，name 即宏名）：
+  // 本地绑定记录如果丢了（被旧版补丁误删），就用固件里的宏名把绑定补回来。
+  window.__ASM_MACRO_LABEL__ = function (keyIdx, sc, fwMacro) {
     var i = Number(keyIdx);
+    if (!(i >= 0 && i < SLOTS.length)) return null;
     var b = loadBinds();
-    var n = b[i];
-    if (!n) return null;
-    if (sc !== undefined && !isSentinelShortcut(i, sc)) {
-      delete b[i];
-      saveBinds(b);
-      return null;
+    var n = b[i] || '';
+    if (sc !== undefined && sc !== null) {
+      if (!isSentinelShortcut(i, sc)) return null;
+      var fw = fwMacro && fwMacro.name ? String(fwMacro.name) : '';
+      if (!n && fw) { b[i] = fw; saveBinds(b); n = fw; }
     }
-    return n;
+    return n || null;
   };
 
   // ---------- 回放 ----------
