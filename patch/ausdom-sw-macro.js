@@ -109,6 +109,10 @@
   }
 
   // ---------- 给打包页面的钩子 ----------
+  // 绑定记录（localStorage ASM_SW_MACRO_BINDS，键位 → 值）约定：
+  //   宏名字符串：最近一次是在「录制宏」列表点了某个宏绑上去的 → 标签显示宏名
+  //   空字符串 ''：最近一次是在「特殊 → 组合键」点了保存并选择绑的组合键 → 标签显示「组合键」
+  //   没有这个键位：没记录过（新设备/记录被清），连接设备时用固件里的宏名补一次
   // 绑宏时由补丁后的 re() 调用：记下 键位→宏名，并返回要写进固件的组合键数组
   window.__ASM_HOTKEY__ = function (keyIdx, macro) {
     var i = Number(keyIdx);
@@ -117,6 +121,22 @@
     b[i] = macro.name;
     saveBinds(b);
     return ['LCtrl', 'LAlt', SLOTS[i].name];
+  };
+  // 在「特殊 → 组合键」点「保存并选择」时由补丁后的保存函数调用（写固件成功后）：
+  // 这个键最近一次手动绑的是普通组合键 → 清掉宏绑定（标成 ''），标签回到官方的「组合键」，
+  // 按这个键也不再触发软件宏（哪怕组合键刚好也是 Ctrl+Alt+F5..F10）
+  window.__ASM_SHORTCUT_SAVED__ = function (keyIdx) {
+    var i = Number(keyIdx);
+    if (!(i >= 0 && i < SLOTS.length)) return;
+    var b = loadBinds();
+    b[i] = '';
+    saveBinds(b);
+  };
+  // 录制宏列表的 ✓ 用：最近一次手动绑的组合键，不显示宏的勾
+  window.__ASM_MACRO_HIDDEN__ = function (keyIdx) {
+    var i = Number(keyIdx);
+    if (!(i >= 0 && i < SLOTS.length)) return false;
+    return loadBinds()[i] === '';
   };
   // 固件里该键位当前的组合键，是否还是我们写进去的哨兵组合键「Ctrl+Alt+F5..F10」
   // shortCutKey[i].contexts：修饰键 {type:0,value}（1=Ctrl 2=Shift 4=Alt 8=Win），
@@ -134,8 +154,9 @@
       return mods.length === 2 && mods[0] === 1 && mods[1] === 4 && mainCnt === 1 && mainVal === 62 + i;
     } catch (e) { return false; }
   }
-  // 键位标签用：只有该键当前确实还是软件宏的哨兵组合键时才显示宏名；
-  // 用户把它改成了别的组合键（比如 Ctrl+Shift+Alt+Win+V），就不显示宏名，标签回到官方的「组合键」。
+  // 键位标签用：最近一次是绑宏、且该键当前确实还是软件宏的哨兵组合键时才显示宏名；
+  // 最近一次是在「组合键」面板手动保存的组合键（记录为 ''），或用户把它改成了别的组合键
+  // （比如 Ctrl+Shift+Alt+Win+V），就不显示宏名，标签回到官方的「组合键」。
   // 注意：这里只读不改！绑宏时是「先写键功能、再写组合键」两次异步写入，中间会渲染一次，
   // 那一刻键功能已经是组合键、组合键数据还是旧的，如果在这里删绑定就会把刚写进去的宏绑定误删。
   // 第三个参数 fwMacro 是固件里该键位存的宏对象（macros[keyIdx]，name 即宏名）：
@@ -144,7 +165,9 @@
     var i = Number(keyIdx);
     if (!(i >= 0 && i < SLOTS.length)) return null;
     var b = loadBinds();
-    var n = b[i] || '';
+    var raw = b[i];
+    if (raw === '') return null; // 最近一次是手动保存的组合键 → 显示「组合键」
+    var n = typeof raw === 'string' ? raw : '';
     if (sc !== undefined && sc !== null) {
       if (!isSentinelShortcut(i, sc)) return null;
       var fw = fwMacro && fwMacro.name ? String(fwMacro.name) : '';

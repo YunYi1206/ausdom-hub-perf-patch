@@ -379,9 +379,19 @@ function Enable-SoftwareMacro {
     $needle3 = 'if(o[0]==ho.Macro){await x4(e);const s=Pf(e);i.name=s.name,i.contexts=s.contexts}'
     $patched3 = 'if(o[0]==ho.Macro||o[0]==ho.ShortcutKey){await x4(e);const s=Pf(e);if(s){i.name=s.name,i.contexts=s.contexts}}'
 
+    # 4) 在「特殊 → 组合键」面板点「保存并选择」时打标记：
+    #    这个键最近一次是手动绑的组合键 → 清掉宏绑定，标签显示「组合键」，按这个键也不再触发软件宏
+    #    （哪怕选的组合键刚好和软件宏的哨兵 Ctrl+Alt+F5..F10 一样）
+    $needle4 = 'await n.Set_MS_ShortcutKey(d.value,y),se()}'
+    $patched4 = 'await n.Set_MS_ShortcutKey(d.value,y),window.__ASM_SHORTCUT_SAVED__&&window.__ASM_SHORTCUT_SAVED__(d.value),se()}'
+    # 5) 录制宏列表的 ✓：最近一次手动绑的组合键不打勾
+    $needle5 = 'q=b(()=>{const e=n.deviceInfo.mouseCfg.macros[d.value];if(e.name){const t=B.getMacros.findIndex'
+    $patched5 = 'q=b(()=>{if(window.__ASM_MACRO_HIDDEN__&&window.__ASM_MACRO_HIDDEN__(d.value))return null;const e=n.deviceInfo.mouseCfg.macros[d.value];if(e.name){const t=B.getMacros.findIndex'
+
     $hit = 0
     $skip = 0
     $nameReadHit = 0
+    $manualHit = 0
     foreach ($f in (Get-ChildItem -LiteralPath $assetsDir -Filter '*.js' -File)) {
         $text = [System.IO.File]::ReadAllText($f.FullName)
         $newText = $text
@@ -390,6 +400,16 @@ function Enable-SoftwareMacro {
         if ($newText.Contains($needle3)) {
             $newText = $newText.Replace($needle3, $patched3)
             $nameReadHit++
+        }
+        # 4) 手动保存组合键时清掉宏绑定标记
+        if ($newText.Contains($needle4)) {
+            $newText = $newText.Replace($needle4, $patched4)
+            $manualHit++
+        }
+        # 5) 手动绑的组合键，录制宏列表不打 ✓
+        if ($newText.Contains($needle5)) {
+            $newText = $newText.Replace($needle5, $patched5)
+            $manualHit++
         }
 
         if ($text.Contains('__ASM_HOTKEY__')) {
@@ -416,6 +436,7 @@ function Enable-SoftwareMacro {
         }
     }
     if ($nameReadHit -gt 0) { Write-Host '重启驱动后侧键标签也能显示宏名（组合键键位也读取固件里的宏名）' -ForegroundColor Green }
+    if ($manualHit -gt 0) { Write-Host '绑宏显示宏名、手动绑组合键显示「组合键」，以最近一次绑定为准' -ForegroundColor Green }
 
     if ($hit -gt 0) {
         Write-Host '宏改为电脑端回放：鼠标按键、键盘按键、延迟、循环方式都能用' -ForegroundColor Green
